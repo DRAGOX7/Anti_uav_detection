@@ -9,15 +9,15 @@
 
 ## Overview
 
-Real-time detection, classification, and tracking of hostile UAVs (drones) in RGB video and images using YOLOv11, RT-DETR, and ByteTrack. Full MLOps pipeline with MLflow experiment tracking, CI/CD via GitHub Actions, and a 4-page Streamlit interface.
+Real-time detection, classification, and tracking of hostile UAVs (drones) in RGB video and images using YOLOv11, Faster R-CNN, and ByteTrack. Full MLOps pipeline with MLflow experiment tracking, CI/CD via GitHub Actions, and a 4-page Streamlit interface.
 
 | Component                  | Detail                                                   |
 | -------------------------- | -------------------------------------------------------- |
 | **Primary architecture**   | YOLOv11-S (one-stage CNN)                                |
-| **Secondary architecture** | RT-DETR-R50 (transformer)                                |
-| **Baseline**               | YOLOv8-M                                                 |
+| **Secondary architecture** | Faster R-CNN, ResNet-50 FPN (two-stage CNN)              |
+| **Baseline**               | YOLOv8-S                                                 |
 | **Tracker**                | ByteTrack (bonus +5 marks)                               |
-| **Training data**          | DUT Anti-UAV (10K) + Roboflow (2.5–5K)                   |
+| **Training data**          | DUT Anti-UAV (5,200) + Roboflow (6,528)                  |
 | **Experiment tracking**    | MLflow                                                   |
 | **CI/CD**                  | GitHub Actions (lint → security → test → build → deploy) |
 
@@ -68,24 +68,23 @@ make download-all
 ### 3. Create data splits
 
 ```bash
-make split                      # 70/15/15 stratified split, seed=42
+make split-dut-fixed            # keeps the official DUT val/test splits, seed=42
 ```
 
 ### 4. Train models
 
 ```bash
-# Generate all 9 YAML configs
-python generate_configs.py
-
 # Train YOLOv11 (all 3 HP combos sequentially)
 make train-yolo-all
 
-# Train RT-DETR (all 3 HP combos)
-make train-rtdetr-all
+# Train the YOLOv8 baseline
+make train-yolov8
 
 # Or train a single config
-python -m src.training.train --config configs/yolov11_hp2.yaml
+python -m src.training.train --config configs/yolov11_hp3.yaml
 ```
+
+Faster R-CNN is trained in `notebooks/04_FasterRCNN_Training.ipynb`.
 
 ### 5. Launch MLflow UI
 
@@ -117,8 +116,8 @@ anti-uav-detection/
 ├── notebooks/
 │   ├── 01_EDA_and_DataPrep.ipynb       
 │   ├── 02_Preprocessing.ipynb
-│   ├── 03_YOLOv11_Training.ipynb
-│   ├── 04_RTDETR_Training.ipynb
+│   ├── 03_YOLOv11_Training (1).ipynb
+│   ├── 04_FasterRCNN_Training.ipynb
 │   ├── 05_YOLOv8_Baseline.ipynb
 │   ├── 06_Tracking_ByteTrack.ipynb
 │   ├── 07_Hyperparameter_Tuning.ipynb
@@ -127,18 +126,16 @@ anti-uav-detection/
 ├── src/
 │   ├── data/
 │   │   ├── download_dataset.py         Dataset download + format conversion
-│   │   └── split_data.py               Stratified 70/15/15 split
+│   │   └── split_data.py               Train/val/test splits
 │   ├── training/
-│   │   ├── train.py                    CLI entry point (all architectures)
+│   │   ├── train.py                    CLI entry point (YOLO models)
 │   │   ├── mlflow_callbacks.py         Per-epoch MLflow logging
 │   │   └── hyperparams.py              TrainingConfig dataclass + YAML loader
 │   ├── models/
-│   │   ├── yolov11.py                  YOLOv11 wrapper
-│   │   ├── rtdetr.py                   RT-DETR wrapper
+│   │   ├── mobilevit_yolo.py           MobileViT + YOLO experiment
 │   │   └── tracker/bytetrack.py        ByteTrack integration
 │   └── evaluation/
-│       ├── evaluate.py                 Test set evaluation
-│       └── metrics.py                  mAP, precision, recall, F1
+│       └── evaluate.py                 Test set evaluation (mAP, precision, recall, F1)
 │
 ├── app/
 │   ├── streamlit_app.py                Main app with sidebar navigation
@@ -150,7 +147,7 @@ anti-uav-detection/
 │
 ├── configs/                            9 YAML files (3 archs × 3 HP combos)
 │   ├── yolov11_hp1.yaml  hp2.yaml  hp3.yaml
-│   ├── rtdetr_hp1.yaml   hp2.yaml  hp3.yaml
+│   ├── fasterrcnn_hp1.yaml  hp2.yaml  hp3.yaml
 │   └── yolov8_hp1.yaml   hp2.yaml  hp3.yaml
 │
 ├── tests/
@@ -170,24 +167,30 @@ anti-uav-detection/
 ├── pyproject.toml                      ruff + pytest + bandit config
 ├── requirements.txt                    Production dependencies
 ├── requirements-dev.txt                Dev + CI dependencies
-└── generate_configs.py                 Writes all 9 YAML configs
+└── generate_configs.py                 Older config generator (RT-DETR / YOLOv8-M, not used in the results)
 ```
 
 ---
 
 ## Hyperparameter configurations
 
-All 3 HP combos per architecture are defined in `configs/`. Generate them with:
+All 3 HP combos per architecture are defined in `configs/`.
 
-```bash
-python generate_configs.py
-```
+**YOLOv11-S and YOLOv8-S**
 
 | Combo | Optimizer | LR   | Batch | ImgSz | Mosaic | Mixup | Purpose  |
 | ----- | --------- | ---- | ----- | ----- | ------ | ----- | -------- |
 | HP1   | SGD       | 1e-2 | 16    | 640   | ✓      | ✗     | Baseline |
-| HP2   | AdamW     | 1e-3 | 16    | 640   | ✓      | ✓     | **Best** |
-| HP3   | AdamW     | 1e-3 | 8     | 1280  | ✓      | ✓     | High-res |
+| HP2   | AdamW     | 1e-3 | 16    | 640   | ✓      | ✓     | Tuning   |
+| HP3   | AdamW     | 1e-3 | 4     | 1280  | ✓      | ✓     | **Best** |
+
+**Faster R-CNN**
+
+| Combo | Optimizer | LR   | Batch | ImgSz | Mosaic | Mixup | Purpose  |
+| ----- | --------- | ---- | ----- | ----- | ------ | ----- | -------- |
+| HP1   | SGD       | 1e-3 | 4     | 640   | ✗      | ✗     | Baseline |
+| HP2   | AdamW     | 1e-4 | 4     | 640   | ✓      | ✗     | Tuning   |
+| HP3   | AdamW     | 1e-4 | 4     | 1024  | ✓      | ✗     | **Best** |
 
 ---
 
@@ -195,10 +198,10 @@ python generate_configs.py
 
 | Split         | Source                     | Images    |
 | ------------- | -------------------------- | --------- |
-| Train         | DUT Anti-UAV + Roboflow    | ~8,400    |
-| Val           | Merged pool (stratified)   | ~1,800    |
-| Test          | Merged pool (held-out)     | ~1,800    |
-| Tracking eval | DUT 20 RGB video sequences | 20 videos |
+| Train         | DUT Anti-UAV + Roboflow    | 11,728    |
+| Val           | DUT official split         | 2,600     |
+| Test          | DUT official split         | 2,200     |
+| Tracking eval | DUT RGB video sequences    | 10 videos |
 
 ---
 
@@ -248,6 +251,6 @@ make lint                   # ruff check
 
 [1] Zhao et al., "Vision-Based Anti-UAV Detection and Tracking," IEEE TITS 2022.
 [2] Wang et al., "YOLOv11: Advances in Real-Time Object Detection," Ultralytics 2024.
-[3] Lv et al., "RT-DETR: DETRs Beat YOLOs on Real-time Object Detection," CVPR 2023.
+[3] Ren et al., "Faster R-CNN: Towards Real-Time Object Detection with Region Proposal Networks," NeurIPS 2015.
 [4] Zhang et al., "ByteTrack: Multi-Object Tracking by Associating Every Detection Box," ECCV 2022.
 [5] Jiang et al., "Anti-UAV: A Large-Scale Benchmark for Vision-Based UAV Tracking," IEEE TMM 2023.
