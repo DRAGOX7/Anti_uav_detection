@@ -201,7 +201,7 @@ All 3 HP combos per architecture are defined in `configs/`.
 | Train         | DUT Anti-UAV + Roboflow    | 11,728    |
 | Val           | DUT official split         | 2,600     |
 | Test          | DUT official split         | 2,200     |
-| Tracking eval | DUT RGB video sequences    | 10 videos |
+| Tracking eval | DUT RGB video sequences    | 10 videos, first labelled frame only |
 
 ---
 
